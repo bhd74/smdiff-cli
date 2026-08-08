@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import { diffSitemaps, extractEntries, formatDiff, hasChanges } from "./sitemap.ts";
+import { probeUrls } from "./verify.ts";
 
 export class UsageError extends Error {}
 
@@ -10,21 +11,25 @@ type Options = {
   before: string;
   after: string;
   json: boolean;
+  check: boolean;
   quiet: boolean;
 };
 
-const USAGE = `usage: smdiff <old.xml> <new.xml> [--json] [--quiet]
+const USAGE = `usage: smdiff <old.xml> <new.xml> [--json] [--check] [--quiet]
 
   --json    print the diff as JSON
+  --check   send a HEAD request to every added URL
   --quiet   drop the per-URL listing, keep the summary
 `;
 
 export function parseArgs(argv: string[]): Options {
   const positional: string[] = [];
-  const options: Options = { before: "", after: "", json: false, quiet: false };
+  const options: Options = { before: "", after: "", json: false, check: false, quiet: false };
   for (const arg of argv) {
     if (arg === "--json") {
       options.json = true;
+    } else if (arg === "--check") {
+      options.check = true;
     } else if (arg === "--quiet") {
       options.quiet = true;
     } else if (arg === "-h" || arg === "--help") {
@@ -83,6 +88,14 @@ export async function run(argv: string[]): Promise<number> {
     const listing = formatDiff(diff);
     if (listing.length > 0) {
       process.stdout.write(`${listing}\n`);
+    }
+  }
+
+  if (options.check && diff.added.length > 0) {
+    const probes = await probeUrls(diff.added.map((entry) => entry.loc));
+    for (const probe of probes) {
+      const status = probe.status === null ? "error" : String(probe.status);
+      process.stdout.write(`? ${probe.loc} ${status}\n`);
     }
   }
 
